@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pandas as pd
+
 from data_loader import load_dataset
 from data_profiler import profile_dataset
 from diagnostics_engine import run_root_cause_diagnostics
@@ -50,3 +52,35 @@ def test_deterministic_qa_intents():
     )
     assert dq_ans["matched_intent"] == "data_quality"
     assert "18 rows" in dq_ans["answer"]
+
+
+def test_temporal_grouping_uses_date_column_without_month_field():
+    df = pd.DataFrame(
+        {
+            "ClaimStartDt": pd.to_datetime(
+                ["2009-05-01", "2009-05-10", "2009-06-01", "2009-06-10"]
+            ),
+            "ClaimEndDt": pd.to_datetime(
+                ["2009-05-05", "2009-05-15", "2009-06-05", "2009-06-15"]
+            ),
+            "InscClaimAmtReimbursed": [100.0, 250.0, 90.0, 110.0],
+        }
+    )
+    profile = {
+        "numeric_columns": ["InscClaimAmtReimbursed"],
+        "datetime_columns": ["ClaimStartDt", "ClaimEndDt"],
+    }
+
+    answer = answer_deterministic_question(
+        "What month was the highest amount of claims reimbursed?",
+        df,
+        profile,
+        {"kpis": [{"metric": "InscClaimAmtReimbursed"}]},
+    )
+
+    assert answer["matched_intent"] == "temporal_grouping"
+    assert (
+        answer["answer"]
+        == "Highest total InscClaimAmtReimbursed by month "
+        "(based on ClaimStartDt): 2009-05 (350.00)."
+    )
