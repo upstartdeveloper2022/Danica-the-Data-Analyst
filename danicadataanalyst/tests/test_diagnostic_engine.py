@@ -5,6 +5,7 @@ import pytest
 
 from data_loader import load_dataset
 from diagnostics_engine import (
+    format_metric_value,
     is_free_text_column,
     is_identifier_column,
     run_root_cause_diagnostics,
@@ -136,6 +137,13 @@ def test_sanitize_label_collapses_and_truncates():
     assert sanitize_label("  **Long\n label**  ") == "Long label"
     assert sanitize_label("a " * 60, max_len=20).endswith("...")
     assert len(sanitize_label("a " * 60, max_len=20)) <= 20
+
+
+def test_metric_display_values_have_consistent_precision_and_percent_context():
+    assert format_metric_value("revenue", 1069.9) == "1,069.90"
+    assert format_metric_value("unit_price", 788.35) == "788.35"
+    assert format_metric_value("discount", 0.21, pd.Series([0.09, 0.35])) == "21.00%"
+    assert format_metric_value("discount_rate", 12.5, pd.Series([5.0, 20.0])) == "12.50%"
 
 
 def test_rate_driver_narrative_matches_delta_direction():
