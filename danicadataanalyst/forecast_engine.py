@@ -13,13 +13,18 @@ from diagnostics_engine import (
     has_analytical_numeric_columns,
     is_identifier_column,
 )
+from data_profiler import parse_datetime_series
 
 
 def _is_rate_metric(col_name: str, series: pd.Series) -> bool:
     lowered = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", col_name).strip().lower()
     if any(
         token in lowered
-        for token in ("pct", "percent", "rate", "sla", "ratio", "score", "avg", "mean", "age", "diff")
+        for token in (
+            "pct", "percent", "percentage", "rate", "sla", "ratio", "score",
+            "avg", "mean", "age", "diff", "discount", "proportion", "rating",
+            "delivery", "duration", "days",
+        )
     ):
         return True
     clean = pd.to_numeric(series, errors="coerce").dropna()
@@ -91,8 +96,22 @@ def build_forecast_chart(
         autosize=True,
         margin=dict(l=70, r=40, t=55, b=90),
     )
-    fig.update_xaxes(automargin=True, tickangle=-30)
+    fig.update_xaxes(automargin=True, tickangle=-30, tickformat="%Y-%m-%d")
     fig.update_yaxes(automargin=True)
+    if any(
+        token in metric_col.lower()
+        for token in ("revenue", "price", "amount", "sales", "cost")
+    ):
+        fig.update_yaxes(tickformat=",.2f")
+    elif any(
+        token in metric_col.lower()
+        for token in ("pct", "percent", "percentage", "rate", "discount")
+    ):
+        values = pd.to_numeric(history_df["value"], errors="coerce").dropna()
+        if not values.empty and values.abs().max() <= 1:
+            fig.update_yaxes(tickformat=".2%")
+        else:
+            fig.update_yaxes(tickformat=",.2f", ticksuffix="%")
     return fig
 
 
@@ -133,7 +152,10 @@ def generate_metric_forecast(
         }
 
     working = df[[date_col, metric_col]].copy()
-    working[date_col] = pd.to_datetime(working[date_col], errors="coerce")
+    try:
+        working[date_col] = parse_datetime_series(date_col, working[date_col])
+    except ValueError:
+        working[date_col] = pd.to_datetime(working[date_col], errors="coerce")
     working[metric_col] = pd.to_numeric(working[metric_col], errors="coerce")
     working = working.dropna(subset=[date_col, metric_col]).sort_values(date_col)
 
