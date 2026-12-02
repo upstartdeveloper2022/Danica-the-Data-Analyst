@@ -40,6 +40,41 @@ def format_column_label(value: Any) -> str:
     return re.sub(r"\s+", " ", text).title()
 
 
+def format_metric_value(
+    metric_name: str,
+    value: Any,
+    series: pd.Series | None = None,
+) -> str:
+    """Format presentation values consistently without changing metric calculations."""
+    try:
+        numeric_value = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if not np.isfinite(numeric_value):
+        return str(value)
+
+    camel_spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", metric_name)
+    tokens = set(re.findall(r"[a-z0-9]+", camel_spaced.lower()))
+    percentage_tokens = {"pct", "percent", "percentage", "rate", "discount"}
+    if tokens & percentage_tokens:
+        if series is not None:
+            clean = pd.to_numeric(series, errors="coerce").dropna()
+            fractional = not clean.empty and clean.abs().max() <= 1
+        else:
+            fractional = abs(numeric_value) <= 1
+        if fractional:
+            numeric_value *= 100
+        return f"{numeric_value:,.2f}%"
+
+    integral_tokens = {"quantity", "count", "orders", "units", "rows", "customers"}
+    if (
+        (series is not None and pd.api.types.is_integer_dtype(series))
+        or tokens & integral_tokens
+    ) and numeric_value.is_integer():
+        return f"{numeric_value:,.0f}"
+    return f"{numeric_value:,.2f}"
+
+
 def valid_category_mask(series: pd.Series) -> pd.Series:
     """Exclude nulls and common textual null markers from segment ranking."""
     mask = series.notna()
@@ -194,7 +229,7 @@ def _analyze_segment_drivers(
                     "record_count": int(top["count"]),
                     "segment_value": round(float(top["sum"]), 2),
                     "overall_baseline": round(overall_total, 2),
-                    "impact_metric": f"{float(top['share_pct']):.1f}% of total",
+                    "impact_metric": f"{float(top['share_pct']):.2f}% of total",
                 }
             )
 
@@ -374,12 +409,15 @@ def run_root_cause_diagnostics(
                 segment_phrase = "matches the overall mean at"
         else:
             segment_phrase = "leads with"
+        segment_value = format_metric_value(
+            metric_col, drv["segment_value"], df[metric_col]
+        )
         findings.append(
             f"By {drv['dimension']}, {drv['top_segment']} {segment_phrase} "
-            f"{drv['segment_value']:,} ({drv['impact_metric']})."
+            f"{segment_value} ({drv['impact_metric']})."
         )
     for mov in movers:
-        pct_txt = f" ({mov['pct_change']:+.1f}%)" if mov["pct_change"] is not None else ""
+        pct_txt = f" ({mov['pct_change']:+.2f}%)" if mov["pct_change"] is not None else ""
         findings.append(
             f"Largest recent shift in {mov['dimension']}: {mov['segment']} changed by "
             f"{mov['delta']:+.2f}{pct_txt} ({mov['comparison']})."
