@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import re
+import logging
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+import pandas as pd
 from docx import Document
 from docx.shared import Inches as DocxInches
 from docx.shared import Pt as DocxPt
@@ -17,7 +19,13 @@ from pptx.dml.color import RGBColor as PptxRGBColor
 from pptx.enum.text import MSO_AUTO_SIZE
 from pptx.util import Inches, Pt
 
-from diagnostics_engine import format_column_label, sanitize_label
+from diagnostics_engine import (
+    format_column_label,
+    format_metric_value,
+    sanitize_label,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def _strip_markdown(text: str) -> str:
@@ -182,7 +190,13 @@ def _render_plotly_png(
     try:
         import plotly.graph_objects as go
 
-        clean_fig = go.Figure(fig.to_dict())
+        figure_data = fig.to_dict()
+        for trace in figure_data.get("data", []):
+            if trace.get("type") == "scattergl":
+                trace["type"] = "scatter"
+        clean_fig = go.Figure(figure_data)
+        if not clean_fig.data:
+            return None
         clean_fig.update_layout(
             template="plotly_white",
             paper_bgcolor="white",
@@ -207,8 +221,9 @@ def _render_plotly_png(
 
         try:
             img_bytes = clean_fig.to_image(format="png", width=width, height=height, scale=2)
-            if img_bytes:
+            if img_bytes and img_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
                 return img_bytes
+            raise RuntimeError("Plotly returned an invalid PNG payload.")
         except Exception:
             import kaleido
 
@@ -223,8 +238,11 @@ def _render_plotly_png(
                     )
                 )
                 if image_path.is_file() and image_path.stat().st_size:
-                    return image_path.read_bytes()
+                    image_bytes = image_path.read_bytes()
+                    if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+                        return image_bytes
     except Exception:
+        logger.exception("Could not render Plotly chart for document export.")
         return None
     return None
 
@@ -283,12 +301,17 @@ def _build_docx_brief(
             row_cells = table.add_row().cells
             delta_str = "N/A"
             if kpi.get("delta") and kpi["delta"].get("pct_change") is not None:
-                delta_str = f"{kpi['delta']['pct_change']:+.1f}%"
+                delta_str = f"{kpi['delta']['pct_change']:+.2f}%"
             row_cells[0].text = sanitize_label(kpi["label"])
             row_cells[1].text = sanitize_label(kpi["aggregation"])
-            row_cells[2].text = f"{kpi['primary_value']:,}"
+            row_cells[2].text = format_metric_value(
+                kpi["metric"], kpi["primary_value"]
+            )
             row_cells[3].text = delta_str
-            row_cells[4].text = f"{kpi['min']:,} - {kpi['max']:,}"
+            row_cells[4].text = (
+                f"{format_metric_value(kpi['metric'], kpi['min'])} - "
+                f"{format_metric_value(kpi['metric'], kpi['max'])}"
+            )
 
         doc.add_paragraph()
 
@@ -353,25 +376,50 @@ def build_executive_brief(
     for kpi in kpi_result.get("kpis", [])[:4]:
         delta_txt = ""
         if kpi.get("delta") and kpi["delta"].get("pct_change") is not None:
-            delta_txt = f" ({kpi['delta']['pct_change']:+.1f}% vs. prior period)"
+            delta_txt = f" ({kpi['delta']['pct_change']:+.2f}% vs. prior period)"
         headline_bullets.append(
             f"{sanitize_label(kpi['label'])} ({sanitize_label(kpi['aggregation'])}): "
-            f"{kpi['primary_value']:,}{delta_txt}."
+            f"{format_metric_value(kpi['metric'], kpi['primary_value'])}{delta_txt}."
         )
 
     driver_bullets: list[str] = []
     if diagnostics:
+        findings = diagnostics.get("findings", [])
+        selected_findings = list(findings[:4])
+        outlier_finding = next(
+            (item for item in findings if "outlier row(s)" in item.lower()),
+            None,
+        )
+        if outlier_finding and outlier_finding not in selected_findings:
+            selected_findings = selected_findings[:3] + [outlier_finding]
         driver_bullets.extend(
-            sanitize_label(item, max_len=180)
-            for item in diagnostics.get("findings", [])[:4]
+            sanitize_label(item, max_len=180) for item in selected_findings
         )
 
     forecast_bullets: list[str] = []
     if forecast_result:
         if forecast_result.get("available"):
-            metric_label = format_column_label(forecast_result["metric"])
+            metric = forecast_result["metric"]
+            metric_label = format_column_label(metric)
+            forecast_df = forecast_result.get("forecast_df")
+            next_period = ""
+            if forecast_df is not None and not forecast_df.empty:
+                date_col = next(
+                    (col for col in forecast_df.columns if col != "forecast_value"),
+                    None,
+                )
+                if date_col:
+                    date_value = forecast_df.iloc[0][date_col]
+                    try:
+                        next_period = f" on {pd.Timestamp(date_value):%Y-%m-%d}"
+                    except (TypeError, ValueError):
+                        next_period = ""
             forecast_bullets.append(
-                f"{metric_label} latest actual is {forecast_result['last_actual']:,}, projected to {forecast_result['next_forecast']:,} next period via {forecast_result['method']}."
+                f"{metric_label} latest actual is "
+                f"{format_metric_value(metric, forecast_result['last_actual'])}, "
+                f"projected to "
+                f"{format_metric_value(metric, forecast_result['next_forecast'])}"
+                f"{next_period} via {forecast_result['method']}."
             )
         else:
             forecast_bullets.append(
