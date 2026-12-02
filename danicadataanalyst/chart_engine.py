@@ -72,7 +72,12 @@ def build_trend_chart(
         markers=True,
         title=f"{format_column_label(metric_col)} Over Time ({agg_func})",
     )
-    fig.update_layout(margin=dict(l=20, r=20, t=45, b=20))
+    fig.update_xaxes(automargin=True, tickangle=-30)
+    fig.update_yaxes(automargin=True)
+    fig.update_layout(
+        autosize=True,
+        margin=dict(l=65, r=35, t=55, b=90),
+    )
     return fig
 
 
@@ -119,7 +124,13 @@ def build_breakdown_chart(
         y=metric_col,
         title=f"{format_column_label(metric_col)} by {format_column_label(category_col)} ({agg_func})",
     )
-    fig.update_layout(margin=dict(l=20, r=20, t=45, b=20))
+    fig.update_xaxes(automargin=True, tickangle=-25)
+    fig.update_yaxes(automargin=True)
+    fig.update_layout(
+        autosize=True,
+        height=max(420, 58 * len(grouped) + 150),
+        margin=dict(l=75, r=40, t=60, b=105),
+    )
     return fig
 
 
@@ -145,13 +156,16 @@ def build_distribution_chart(
     )
     min_value = float(series.min())
     max_value = float(series.max())
-    if min_value == max_value:
-        padding = abs(min_value) * 0.05 or 0.5
-        axis_range = [min_value - padding, max_value + padding]
-    else:
-        axis_range = [min_value, max_value]
-    fig.update_xaxes(range=axis_range)
-    fig.update_layout(margin=dict(l=20, r=20, t=45, b=20))
+    span = max_value - min_value
+    padding = span * 0.025 if span else (abs(min_value) * 0.05 or 0.5)
+    fig.update_xaxes(
+        range=[min_value - padding, max_value + padding],
+        automargin=True,
+    )
+    fig.update_layout(
+        autosize=True,
+        margin=dict(l=65, r=40, t=55, b=75),
+    )
     return fig
 
 
