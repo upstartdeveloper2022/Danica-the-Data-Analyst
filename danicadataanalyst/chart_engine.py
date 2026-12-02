@@ -26,7 +26,11 @@ def _is_rate_metric(col_name: str, series: pd.Series) -> bool:
     lowered = col_name.strip().lower()
     if any(
         token in lowered
-        for token in ("pct", "percent", "rate", "sla", "ratio", "score", "avg", "mean", "age", "diff")
+        for token in (
+            "pct", "percent", "rate", "sla", "ratio", "score", "avg", "mean",
+            "age", "diff", "discount", "proportion", "rating", "delivery",
+            "duration", "days",
+        )
     ):
         return True
     clean = pd.to_numeric(series, errors="coerce").dropna()
@@ -38,6 +42,19 @@ def _is_rate_metric(col_name: str, series: pd.Series) -> bool:
     ):
         return True
     return False
+
+
+def _format_metric_axis(fig: go.Figure, metric_col: str, series: pd.Series) -> None:
+    lowered = metric_col.lower()
+    if any(token in lowered for token in ("pct", "percent", "percentage", "rate", "discount")):
+        clean = pd.to_numeric(series, errors="coerce").dropna()
+        if not clean.empty:
+            if clean.abs().max() <= 1:
+                fig.update_yaxes(tickformat=".2%")
+            else:
+                fig.update_yaxes(tickformat=",.2f", ticksuffix="%")
+    elif any(token in lowered for token in ("revenue", "price", "amount", "sales", "cost")):
+        fig.update_yaxes(tickformat=",.2f")
 
 
 def build_trend_chart(
@@ -72,6 +89,8 @@ def build_trend_chart(
         markers=True,
         title=f"{format_column_label(metric_col)} Over Time ({agg_func})",
     )
+    _format_metric_axis(fig, metric_col, working[metric_col])
+    fig.update_xaxes(tickformat="%Y-%m-%d")
     fig.update_xaxes(automargin=True, tickangle=-30)
     fig.update_yaxes(automargin=True)
     fig.update_layout(
@@ -124,6 +143,7 @@ def build_breakdown_chart(
         y=metric_col,
         title=f"{format_column_label(metric_col)} by {format_column_label(category_col)} ({agg_func})",
     )
+    _format_metric_axis(fig, metric_col, working[metric_col])
     fig.update_xaxes(automargin=True, tickangle=-25)
     fig.update_yaxes(automargin=True)
     fig.update_layout(
@@ -162,6 +182,13 @@ def build_distribution_chart(
         range=[min_value - padding, max_value + padding],
         automargin=True,
     )
+    if any(token in metric_col.lower() for token in ("revenue", "price", "amount", "sales", "cost")):
+        fig.update_xaxes(tickformat=",.2f")
+    elif any(token in metric_col.lower() for token in ("pct", "percent", "percentage", "rate", "discount")):
+        if float(series.abs().max()) <= 1:
+            fig.update_xaxes(tickformat=".2%")
+        else:
+            fig.update_xaxes(tickformat=",.2f", ticksuffix="%")
     fig.update_layout(
         autosize=True,
         margin=dict(l=65, r=40, t=55, b=75),
