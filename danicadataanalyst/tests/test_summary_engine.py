@@ -3,6 +3,9 @@ from pathlib import Path
 
 from docx import Document
 from pptx import Presentation
+import pandas as pd
+import plotly.graph_objects as go
+from pptx.enum.text import MSO_AUTO_SIZE
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 from chart_engine import generate_milestone3_charts
@@ -11,7 +14,11 @@ from data_profiler import profile_dataset
 from diagnostics_engine import run_root_cause_diagnostics
 from forecast_engine import generate_metric_forecast
 from kpi_engine import identify_and_compute_kpis
-from summary_engine import _add_sanitized_runs, build_executive_brief
+from summary_engine import (
+    _add_sanitized_runs,
+    _render_plotly_png,
+    build_executive_brief,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_CSV = PROJECT_ROOT / "sample_data" / "operations_sample.csv"
@@ -98,3 +105,111 @@ def test_sanitized_docx_runs_and_section_three_fallback():
     assert "\n\n" not in text
     assert "Top Segment Breakdown chart is unavailable" in text
     assert len(output_doc.inline_shapes) == 0
+
+
+def test_long_caveat_is_preserved_and_autofit_on_final_slide():
+    caveat = "This caveat must remain complete " * 9 + "and must not end mid-sentence."
+    brief = build_executive_brief(
+        source_name="dataset.csv",
+        profile={
+            "row_count": 1,
+            "col_count": 1,
+            "duplicate_rows": 0,
+            "readiness_notes": [caveat],
+        },
+        kpi_result={"kpis": [], "notes": []},
+    )
+    prs = Presentation(BytesIO(brief["pptx_bytes"]))
+    final_slide = prs.slides[-1]
+    body = next(
+        shape
+        for shape in final_slide.shapes
+        if shape.has_text_frame and shape != final_slide.shapes.title
+    )
+
+    assert caveat in body.text
+    assert body.text_frame.auto_size == MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+
+
+def test_brief_formats_forecast_date_and_metric_values_consistently():
+    kpi_result = {
+        "kpis": [
+            {
+                "metric": "revenue",
+                "label": "Revenue",
+                "aggregation": "sum",
+                "primary_value": 1069.9,
+                "min": 100.0,
+                "max": 1069.9,
+                "delta": None,
+            }
+        ],
+        "notes": [],
+    }
+    forecast_result = {
+        "available": True,
+        "metric": "revenue",
+        "last_actual": 1069.9,
+        "next_forecast": 788.35,
+        "method": "Holt Linear Exponential Smoothing",
+        "forecast_df": pd.DataFrame(
+            {
+                "order_date": [pd.Timestamp("2035-09-10")],
+                "forecast_value": [788.35],
+            }
+        ),
+        "notes": [],
+        "chart": None,
+    }
+
+    brief = build_executive_brief(
+        source_name="ecommerce.csv",
+        profile={
+            "row_count": 1,
+            "col_count": 2,
+            "duplicate_rows": 0,
+            "readiness_notes": [],
+        },
+        kpi_result=kpi_result,
+        diagnostics={
+            "findings": [
+                "By Category A leads with 100.00 (50.00% of total).",
+                "By Category B leads with 90.00 (45.00% of total).",
+                "By Category C leads with 80.00 (40.00% of total).",
+                "Largest recent shift in Category A: Group A changed by +10.00.",
+                "Detected 6 statistical outlier row(s) for Revenue using the 1.5×IQR rule.",
+            ]
+        },
+        forecast_result=forecast_result,
+    )
+    doc = Document(BytesIO(brief["docx_bytes"]))
+    doc_text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
+    pptx = Presentation(BytesIO(brief["pptx_bytes"]))
+    pptx_text = "\n".join(
+        shape.text
+        for slide in pptx.slides
+        for shape in slide.shapes
+        if hasattr(shape, "text")
+    )
+
+    assert "Revenue (sum): 1,069.90." in doc_text
+    assert "788.35 on 2035-09-10" in doc_text
+    assert "Detected 6 statistical outlier row(s)" in doc_text
+    assert "788.35 on 2035-09-10" in pptx_text
+    assert "Detected 6 statistical outlier row(s)" in pptx_text
+    assert "2072995200000" not in doc_text + pptx_text
+
+
+def test_static_chart_renderer_handles_scattergl_traces():
+    fig = go.Figure(
+        go.Scattergl(
+            x=pd.date_range("2026-01-01", periods=4),
+            y=[100.0, 120.0, 115.0, 140.0],
+            mode="lines+markers",
+        )
+    )
+
+    image = _render_plotly_png(fig)
+
+    assert image is not None
+    assert image.startswith(b"\x89PNG\r\n\x1a\n")
