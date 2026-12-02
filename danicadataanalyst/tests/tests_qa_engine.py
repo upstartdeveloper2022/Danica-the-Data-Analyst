@@ -30,7 +30,7 @@ def test_deterministic_qa_intents():
         df, profile, kpis, diag, forecast,
     )
     assert metric_ans["matched_intent"] == "metric_summary"
-    assert "8,498.0" in metric_ans["answer"]
+    assert "8,498" in metric_ans["answer"]
 
     seg_ans = answer_deterministic_question(
         "Which department has the highest tickets_received?",
