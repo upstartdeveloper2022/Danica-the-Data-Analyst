@@ -85,7 +85,29 @@ def test_distribution_axis_uses_actual_data_bounds():
 
     chart = build_distribution_chart(df, metric_col="Day")
 
-    assert chart.layout.xaxis.range == (1.0, 31.0)
+    assert chart.layout.xaxis.range[0] < 1.0
+    assert chart.layout.xaxis.range[1] > 31.0
+    assert chart.layout.xaxis.range[0] > 0.0
+
+
+def test_category_chart_keeps_all_categories_and_has_safe_margins():
+    df = pd.DataFrame(
+        {
+            "Product Category": ["Electronics", "Clothing", "Home", "Beauty"],
+            "Revenue": [120.0, 80.0, 60.0, 40.0],
+        }
+    )
+
+    chart = build_breakdown_chart(df, "Revenue", "Product Category")
+
+    assert list(chart.data[0].x) == [
+        "Electronics",
+        "Clothing",
+        "Home",
+        "Beauty",
+    ]
+    assert chart.layout.margin.b >= 90
+    assert chart.layout.xaxis.automargin is True
 
 
 def test_generate_charts_rejects_empty_df():
