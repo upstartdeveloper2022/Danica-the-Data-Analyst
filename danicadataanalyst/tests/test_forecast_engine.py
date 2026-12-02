@@ -19,6 +19,8 @@ def test_forecast_on_sample_operations_data():
     assert len(result["forecast_df"]) == 3
     assert isinstance(result["chart"], go.Figure)
     assert (result["forecast_df"]["forecast_value"] >= 0).all()
+    assert pd.api.types.is_datetime64_any_dtype(result["forecast_df"]["date"])
+    assert result["chart"].layout.xaxis.tickformat == "%Y-%m-%d"
 
 
 def test_forecast_without_date_column():
@@ -68,6 +70,21 @@ def test_age_and_date_difference_forecasts_use_mean_aggregation():
 
     assert age["agg_func"] == "mean"
     assert diff["agg_func"] == "mean"
+
+
+def test_forecast_parses_epoch_millisecond_dates():
+    df = pd.DataFrame(
+        {
+            "order_date": [1640995200000, 1641081600000, 1641168000000, 1641254400000],
+            "revenue": [100.0, 120.0, 140.0, 160.0],
+        }
+    )
+
+    result = generate_metric_forecast(df, "revenue", date_col="order_date")
+
+    assert result["available"] is True
+    assert result["forecast_df"]["order_date"].iloc[0].year == 2022
+    assert result["chart"].layout.xaxis.tickformat == "%Y-%m-%d"
 
 
 def test_forecast_rejects_empty_or_invalid_args():
