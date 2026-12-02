@@ -5,6 +5,8 @@ from typing import Any
 
 import pandas as pd
 
+from diagnostics_engine import format_metric_value
+
 
 _NON_SUMMABLE_TOKENS = {
     "age", "rate", "pct", "percent", "percentage", "ratio", "score",
@@ -239,7 +241,11 @@ def _temporal_grouping_answer(
     selected = grouped.iloc[0]
     extreme_label = "Lowest" if ascending else "Highest"
     agg_label = {"sum": "total", "mean": "average", "count": "count"}[agg]
-    value = f"{selected[agg]:,.2f}" if agg != "count" else f"{int(selected[agg]):,}"
+    value = (
+        f"{int(selected[agg]):,}"
+        if agg == "count"
+        else format_metric_value(metric, selected[agg], df[metric])
+    )
     return {
         "answer": (
             f"{extreme_label} {agg_label} {metric} by {bucket} "
@@ -421,8 +427,10 @@ def answer_deterministic_question(
         if forecast_result and forecast_result.get("available"):
             metric_label = forecast_result["metric"].replace("_", " ").title()
             ans = (
-                f"{metric_label} latest actual is {forecast_result['last_actual']:,}, "
-                f"projected to {forecast_result['next_forecast']:,} next period "
+                f"{metric_label} latest actual is "
+                f"{format_metric_value(forecast_result['metric'], forecast_result['last_actual'])}, "
+                f"projected to "
+                f"{format_metric_value(forecast_result['metric'], forecast_result['next_forecast'])} next period "
                 f"({forecast_result['method']})."
             )
             return {
@@ -461,13 +469,17 @@ def answer_deterministic_question(
             if non_summable:
                 ans = (
                     f"By {matched_cat}, {leader[matched_cat]} has the {rank_word} "
-                    f"average {matched_metric} at {leader['mean']:,.2f} "
-                    f"(median {leader['median']:,.2f}; n={int(leader['count']):,})."
+                    f"average {matched_metric} at "
+                    f"{format_metric_value(matched_metric, leader['mean'], df[matched_metric])} "
+                    f"(median {format_metric_value(matched_metric, leader['median'], df[matched_metric])}; "
+                    f"n={int(leader['count']):,})."
                 )
             else:
                 ans = (
                     f"By {matched_cat}, {leader[matched_cat]} has the {rank_word} total {matched_metric} "
-                    f"at {leader['sum']:,.2f} ({leader['share_pct']:.1f}% share; avg {leader['mean']:,.2f})."
+                    f"at {format_metric_value(matched_metric, leader['sum'], df[matched_metric])} "
+                    f"({leader['share_pct']:.1f}% share; avg "
+                    f"{format_metric_value(matched_metric, leader['mean'], df[matched_metric])})."
                 )
             return {
                 "answer": ans,
@@ -499,11 +511,17 @@ def answer_deterministic_question(
                     if wants_count:
                         result_text = f"{len(filtered_values):,} records"
                     elif use_mean:
-                        result_text = f"{filtered_values.mean():,.2f}"
+                        result_text = format_metric_value(
+                            matched_metric, filtered_values.mean(), df[matched_metric]
+                        )
                         if "median" in tokens or non_summable:
-                            result_text += f" (median {filtered_values.median():,.2f})"
+                            result_text += (
+                                f" (median {format_metric_value(matched_metric, filtered_values.median(), df[matched_metric])})"
+                            )
                     else:
-                        result_text = f"{filtered_values.sum():,.2f}"
+                        result_text = format_metric_value(
+                            matched_metric, filtered_values.sum(), df[matched_metric]
+                        )
                     return {
                         "answer": (
                             f"{'Average' if use_mean else 'Count' if wants_count else 'Total'} "
@@ -541,8 +559,10 @@ def answer_deterministic_question(
             if non_summable:
                 return {
                     "answer": (
-                        f"{matched_metric}: mean {clean.mean():,.2f}, "
-                        f"median {clean.median():,.2f} (n={len(clean):,}); "
+                        f"{matched_metric}: mean "
+                        f"{format_metric_value(matched_metric, clean.mean(), df[matched_metric])}, "
+                        f"median {format_metric_value(matched_metric, clean.median(), df[matched_metric])} "
+                        f"(n={len(clean):,}); "
                         "a total is not meaningful for this metric."
                     ),
                     "table": None,
@@ -559,8 +579,10 @@ def answer_deterministic_question(
             if not clean.empty:
                 return {
                     "answer": (
-                        f"{matched_metric}: mean {clean.mean():,.2f}, "
-                        f"median {clean.median():,.2f} (n={len(clean):,}); "
+                        f"{matched_metric}: mean "
+                        f"{format_metric_value(matched_metric, clean.mean(), df[matched_metric])}, "
+                        f"median {format_metric_value(matched_metric, clean.median(), df[matched_metric])} "
+                        f"(n={len(clean):,}); "
                         "a total is not meaningful for this metric."
                     ),
                     "table": None,
@@ -570,11 +592,15 @@ def answer_deterministic_question(
             if kpi["metric"] == matched_metric:
                 delta_str = ""
                 if kpi.get("delta") and kpi["delta"].get("pct_change") is not None:
-                    delta_str = f" ({kpi['delta']['pct_change']:+.1f}% vs. prior period)"
+                    delta_str = f" ({kpi['delta']['pct_change']:+.2f}% vs. prior period)"
                 ans = (
                     f"{kpi['label']} ({kpi['metric']}): primary {kpi['aggregation']} is "
-                    f"{kpi['primary_value']:,}{delta_str} | mean: {kpi['mean']:,}, "
-                    f"median: {kpi['median']:,}, range: {kpi['min']:,} to {kpi['max']:,}."
+                    f"{format_metric_value(kpi['metric'], kpi['primary_value'], df[kpi['metric']])}"
+                    f"{delta_str} | mean: "
+                    f"{format_metric_value(kpi['metric'], kpi['mean'], df[kpi['metric']])}, "
+                    f"median: {format_metric_value(kpi['metric'], kpi['median'], df[kpi['metric']])}, "
+                    f"range: {format_metric_value(kpi['metric'], kpi['min'], df[kpi['metric']])} "
+                    f"to {format_metric_value(kpi['metric'], kpi['max'], df[kpi['metric']])}."
                 )
                 return {"answer": ans, "table": None, "matched_intent": "metric_summary"}
 
