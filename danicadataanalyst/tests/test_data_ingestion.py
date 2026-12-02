@@ -5,7 +5,11 @@ import pandas as pd
 import pytest
 
 from data_loader import DataLoadError, load_dataset
-from data_profiler import profile_dataset, synthesize_calendar_date
+from data_profiler import (
+    parse_datetime_series,
+    profile_dataset,
+    synthesize_calendar_date,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_CSV = PROJECT_ROOT / "sample_data" / "operations_sample.csv"
@@ -129,6 +133,24 @@ def test_synthesize_date_defaults_missing_day_to_first_of_month():
 
     assert date_col == "Date"
     assert df[date_col].iloc[0] == pd.Timestamp("2024-07-01")
+
+
+def test_profile_and_parse_epoch_millisecond_order_dates():
+    df = pd.DataFrame(
+        {
+            "order_date": [1640995200000, 1641081600000],
+            "revenue": [100.0, 200.0],
+        }
+    )
+
+    profile = profile_dataset(df)
+    parsed = parse_datetime_series("order_date", df["order_date"])
+
+    assert profile["datetime_columns"] == ["order_date"]
+    assert parsed.tolist() == [
+        pd.Timestamp("2022-01-01"),
+        pd.Timestamp("2022-01-02"),
+    ]
 
 
 def test_reject_unsupported_extension(tmp_path: Path):
