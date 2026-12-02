@@ -94,6 +94,29 @@ def test_kpis_exclude_standalone_calendar_components():
     assert metrics[:2] == ["Effective Federal Funds Rate", "Unemployment Rate"]
 
 
+def test_kpis_use_mean_for_discount_and_delivery_duration():
+    df = pd.DataFrame(
+        {
+            "revenue": [100.0, 200.0, 300.0],
+            "quantity": [1, 2, 3],
+            "discount": [0.09, 0.20, 0.35],
+            "delivery_days": [2, 4, 6],
+        }
+    )
+
+    kpis = {
+        kpi["metric"]: kpi
+        for kpi in identify_and_compute_kpis(df)["kpis"]
+    }
+
+    assert kpis["revenue"]["aggregation"] == "sum"
+    assert kpis["quantity"]["aggregation"] == "sum"
+    assert kpis["discount"]["aggregation"] == "mean"
+    assert kpis["discount"]["primary_value"] == 0.21
+    assert kpis["delivery_days"]["aggregation"] == "mean"
+    assert kpis["delivery_days"]["primary_value"] == 4.0
+
+
 def test_kpis_rejects_empty_dataframe():
     with pytest.raises(ValueError, match="empty"):
         identify_and_compute_kpis(pd.DataFrame())
