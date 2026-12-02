@@ -88,8 +88,11 @@ def build_forecast_chart(
         title=f"{metric_label} — Actuals & {len(forecast_df)}-Period Forecast ({agg_func})",
         xaxis_title=date_col,
         yaxis_title=f"{metric_label} ({agg_func})",
-        margin=dict(l=20, r=20, t=45, b=20),
+        autosize=True,
+        margin=dict(l=70, r=40, t=55, b=90),
     )
+    fig.update_xaxes(automargin=True, tickangle=-30)
+    fig.update_yaxes(automargin=True)
     return fig
 
 
