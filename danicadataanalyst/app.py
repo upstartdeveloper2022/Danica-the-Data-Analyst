@@ -23,6 +23,56 @@ st.set_page_config(
     layout="wide",
 )
 
+st.markdown(
+    """
+    <style>
+    @media print {
+        [data-testid="stSidebar"],
+        [data-testid="stHeader"],
+        [data-testid="stToolbar"],
+        footer,
+        button {
+            display: none !important;
+        }
+        .block-container {
+            max-width: 100% !important;
+            padding: 0.5rem !important;
+        }
+        [data-testid="stPlotlyChart"],
+        [data-testid="stDataFrame"],
+        h1, h2, h3, h4 {
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+def _show_dataframe(
+    frame: pd.DataFrame,
+    column_config: dict | None = None,
+) -> None:
+    config = {}
+    for column in frame.columns:
+        width = "large"
+        if pd.api.types.is_numeric_dtype(frame[column]):
+            config[column] = st.column_config.NumberColumn(
+                str(column), width=width
+            )
+        else:
+            config[column] = st.column_config.TextColumn(str(column), width=width)
+    if column_config:
+        config.update(column_config)
+    st.dataframe(
+        frame,
+        column_config=config,
+        use_container_width=True,
+    )
+
+
 PROJECT_ROOT = Path(__file__).resolve().parent
 SAMPLE_DATA_PATH = PROJECT_ROOT / "sample_data" / "operations_sample.csv"
 
@@ -111,7 +161,7 @@ if kpi_result["kpis"]:
                 ),
             }
         )
-    st.dataframe(pd.DataFrame(kpi_rows), use_container_width=True)
+    _show_dataframe(pd.DataFrame(kpi_rows))
 else:
     st.info("No numeric KPIs available for this dataset.")
 
@@ -151,11 +201,10 @@ if available_metrics:
     if chart_bundle["trend_fig"] is not None:
         st.plotly_chart(chart_bundle["trend_fig"], use_container_width=True)
 
-    viz_col1, viz_col2 = st.columns(2)
     if chart_bundle["breakdown_fig"] is not None:
-        viz_col1.plotly_chart(chart_bundle["breakdown_fig"], use_container_width=True)
+        st.plotly_chart(chart_bundle["breakdown_fig"], use_container_width=True)
     if chart_bundle["distribution_fig"] is not None:
-        viz_col2.plotly_chart(chart_bundle["distribution_fig"], use_container_width=True)
+        st.plotly_chart(chart_bundle["distribution_fig"], use_container_width=True)
 
     for note in chart_bundle["notes"]:
         st.caption(f"Chart Note: {note}")
@@ -177,30 +226,28 @@ if available_metrics:
     if diagnostics["segment_drivers"]:
         st.markdown("**Top Segment Drivers**")
         driver_table = pd.DataFrame(diagnostics["segment_drivers"])
-        st.dataframe(
+        _show_dataframe(
             driver_table,
             column_config={
                 "dimension": st.column_config.TextColumn("Dimension", width="medium"),
                 "top_segment": st.column_config.TextColumn("Top Segment", width="medium"),
                 "impact_metric": st.column_config.TextColumn("Impact Metric", width="large"),
             },
-            use_container_width=True,
         )
     if diagnostics["period_movers"]:
         st.markdown("**Largest Period-over-Period Segment Shifts**")
-        st.dataframe(
+        _show_dataframe(
             pd.DataFrame(diagnostics["period_movers"]),
             column_config={
                 "dimension": st.column_config.TextColumn("Dimension", width="medium"),
                 "segment": st.column_config.TextColumn("Segment", width="medium"),
                 "comparison": st.column_config.TextColumn("Comparison", width="medium"),
             },
-            use_container_width=True,
         )
 
     if not diagnostics["outliers"].empty:
         st.markdown("**Flagged Outlier Records (1.5×IQR)**")
-        st.dataframe(diagnostics["outliers"], use_container_width=True)
+        _show_dataframe(diagnostics["outliers"])
 
     st.markdown(f"### Short-Term Forecast (`{format_column_label(selected_metric)}`)")
     forecast_result = generate_metric_forecast(
@@ -216,7 +263,7 @@ if available_metrics:
         f_col1.metric("Latest Actual Period", f"{forecast_result['last_actual']:,}")
         f_col2.metric("Next Period Forecast", f"{forecast_result['next_forecast']:,}")
         st.plotly_chart(forecast_result["chart"], use_container_width=True)
-        st.dataframe(forecast_result["forecast_df"], use_container_width=True)
+        _show_dataframe(forecast_result["forecast_df"])
     else:
         st.info(forecast_result["reason"])
 
@@ -236,7 +283,11 @@ if suggestions:
 
 user_question = st.text_input(
     "Ask a question about this dataset",
-    placeholder="e.g., Which department has the highest tickets_received?",
+    placeholder=(
+        suggestions[0]
+        if suggestions
+        else "e.g., What is the average of a numeric metric?"
+    ),
 )
 if user_question:
     qa_out = qa_engine.answer_deterministic_question(
@@ -249,7 +300,7 @@ if user_question:
     )
     st.info(qa_out["answer"])
     if qa_out.get("table") is not None and not qa_out["table"].empty:
-        st.dataframe(qa_out["table"], use_container_width=True)
+        _show_dataframe(qa_out["table"])
 
 importlib.reload(summary_engine)
 
@@ -305,11 +356,7 @@ for col in column_summary.columns:
     else:
         width = "large" if col == "column" else "medium"
         column_summary_config[col] = st.column_config.TextColumn(label, width=width)
-st.dataframe(
-    column_summary,
-    column_config=column_summary_config,
-    use_container_width=True,
-)
+_show_dataframe(column_summary, column_config=column_summary_config)
 
 if profile["numeric_summary"]:
     st.markdown("### Numeric Summary")
@@ -325,14 +372,16 @@ if profile["numeric_summary"]:
             "max": "Max",
         }
     )
-    st.dataframe(
-        numeric_summary,
-        column_config={
-            col: st.column_config.NumberColumn(col, width="medium")
-            for col in numeric_summary.columns
-        },
-        use_container_width=True,
+    numeric_summary = numeric_summary.rename_axis("Metric").reset_index()
+    numeric_summary_config = {
+        col: st.column_config.NumberColumn(col, width="large")
+        for col in numeric_summary.columns
+        if col != "Metric"
+    }
+    numeric_summary_config["Metric"] = st.column_config.TextColumn(
+        "Metric", width="large"
     )
+    _show_dataframe(numeric_summary, column_config=numeric_summary_config)
 
 st.markdown("### Data Preview (First 15 Rows)")
 preview = df.head(15)
@@ -348,9 +397,7 @@ for col in preview.columns:
         preview_column_config[col] = st.column_config.NumberColumn(label, width=width)
     else:
         preview_column_config[col] = st.column_config.TextColumn(label, width=width)
-st.dataframe(
+_show_dataframe(
     preview,
-    column_order=list(preview.columns),
     column_config=preview_column_config,
-    use_container_width=True,
 )
